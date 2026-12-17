@@ -15,6 +15,27 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Finds the Gradle project wherever it is in the repo (root, a subfolder, or inside an uploaded DropShelf.zip).
+      - name: Locate project
+        id: proj
+        run: |
+          if [ -z "$(find . -name settings.gradle -not -path './.git/*' -print -quit)" ]; then
+            ZIP=$(find . -iname '*.zip' -not -path './.git/*' -print -quit)
+            if [ -n "$ZIP" ]; then
+              echo "Unpacking $ZIP"
+              unzip -q -o "$ZIP" -d _unzipped
+            fi
+          fi
+          FILE=$(find . -name settings.gradle -not -path './.git/*' | awk '{print length($0) " " $0}' | sort -n | head -n 1 | cut -d' ' -f2-)
+          if [ -z "$FILE" ]; then
+            echo "::error::No settings.gradle found anywhere in the repo. Upload the project files (not just the zip) to the repo."
+            find . -not -path './.git/*' | head -50
+            exit 1
+          fi
+          DIR=$(dirname "$FILE")
+          echo "Project directory: $DIR"
+          echo "dir=$DIR" >> "$GITHUB_OUTPUT"
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -25,15 +46,17 @@ jobs:
           gradle-version: '8.9'
 
       - name: Build APK
+        working-directory: ${{ steps.proj.outputs.dir }}
         run: gradle assembleDebug --no-daemon -Pvc=${{ github.run_number }}
 
       - name: Rename APK
+        working-directory: ${{ steps.proj.outputs.dir }}
         run: cp app/build/outputs/apk/debug/app-debug.apk DropShelf.apk
 
       - uses: actions/upload-artifact@v4
         with:
           name: DropShelf
-          path: DropShelf.apk
+          path: ${{ steps.proj.outputs.dir }}/DropShelf.apk
 
       # Every successful build is published to the Releases page automatically.
       # Pushing a v* tag (e.g. v1.2) uses that tag; any other build becomes "build-<run number>".
@@ -43,6 +66,6 @@ jobs:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('build-{0}', github.run_number) }}
           target_commitish: ${{ github.sha }}
           name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('Drop Shelf build {0}', github.run_number) }}
-          files: DropShelf.apk
+          files: ${{ steps.proj.outputs.dir }}/DropShelf.apk
           generate_release_notes: true
           make_latest: true
